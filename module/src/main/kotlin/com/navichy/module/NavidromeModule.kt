@@ -312,7 +312,7 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
 
     companion object {
         const val ID = "navichy"
-        const val VERSION = "1.0.0"
+        const val VERSION = "1.0.1"
 
         const val FIELD_SERVER_URL = "server_url"
         const val FIELD_USERNAME = "username"

@@ -1,4 +1,4 @@
-name: Release Module
+name: Release
 
 on:
   push:
@@ -26,34 +26,13 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Validate manifests
-        run: |
-          python3 -c "import json; json.load(open('manifest.json'))"
-          python3 -c "import json; json.load(open('pack.json'))"
+      - name: Validate pack manifest
+        run: python3 -c "import json; json.load(open('pack.json'))"
 
       - name: Run unit tests
         run: gradle :module:test --console=plain
 
-      - name: Decode optional signing keystore
-        id: keystore
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "path=/tmp/release.keystore" >> "$GITHUB_OUTPUT"
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "path=" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Build module APK
-        env:
-          KEYSTORE_FILE: ${{ steps.keystore.outputs.path }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease --console=plain
 
       - name: Build mochypck CLI
@@ -73,20 +52,10 @@ jobs:
             --out dist/navichy.mochypck
           /tmp/mochypck/compiler/build/install/mochypck/bin/mochypck verify dist/navichy.mochypck
 
-      - name: Package CodeModule zip
-        run: |
-          APK_PATH=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
-          if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
-            OUT_ZIP="dist/navichy.mochyymodule.zip"
-          else
-            OUT_ZIP="dist/navichy-unsigned.mochyymodule.zip"
-          fi
-          python3 scripts/build.py --apk "$APK_PATH" --out "$OUT_ZIP"
-
       - name: Generate checksums
         run: |
           cd dist
-          sha256sum navichy.mochypck *.mochyymodule.zip > checksums.sha256
+          sha256sum navichy.mochypck > checksums.sha256
           ls -la
 
       - name: Create GitHub Release
@@ -94,7 +63,6 @@ jobs:
         with:
           files: |
             dist/navichy.mochypck
-            dist/*.mochyymodule.zip
             dist/checksums.sha256
           generate_release_notes: true
           draft: false
