@@ -1,0 +1,31 @@
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.bak
+*~
+.idea/
+.vscode/
+
+# Gradle & Android
+.gradle/
+build/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+*.jks
+
+# Build artifacts & packages
+dist/
+*.zip
+*.mochyymodule.zip
+*.mochypck
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class

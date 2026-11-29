@@ -1,0 +1,81 @@
+{
+  "id": "navichy",
+  "name": "Navichy",
+  "version": "1.0.0",
+  "versionCode": 1,
+  "description": "Stream directly from your Navidrome or Subsonic server without any proxy or Docker container.",
+  "author": "1ofx9",
+  "sourceUrl": "https://github.com/1ofx9/navichy",
+  "minAppVersion": "9.0.0",
+  "icon": "icon.png",
+  "assetsDir": "assets",
+  "providers": [
+    {
+      "id": "navichy.subsonic",
+      "name": "Navichy",
+      "displayName": "Navichy (Navidrome / Subsonic)",
+      "description": "Direct Subsonic client with MD5 token auth, lossless streaming, synced LRC lyrics, and track metadata.",
+      "capabilities": ["audio", "lyrics", "metadata"],
+      "entryClass": "com.navichy.module.NavidromeModule",
+      "defaultPriority": 100,
+      "enabledByDefault": true,
+      "icon": "icon.png",
+      "projectName": "Navichy",
+      "projectUrl": "https://github.com/1ofx9/navichy",
+      "choices": [
+        {
+          "id": "quality",
+          "label": "Stream",
+          "options": [
+            {
+              "id": "hires",
+              "label": "Hi-Res / Source",
+              "description": "Direct original file stream (24-bit FLAC, ALAC, etc.)"
+            },
+            {
+              "id": "lossless",
+              "label": "Lossless",
+              "description": "Direct stream without transcoding"
+            },
+            {
+              "id": "high",
+              "label": "High (320 kbps)",
+              "description": "Transcoded 320 kbps MP3 for lower bandwidth"
+            },
+            {
+              "id": "low",
+              "label": "Low (128 kbps)",
+              "description": "Data-saving 128 kbps stream"
+            }
+          ]
+        }
+      ],
+      "fields": [
+        {
+          "id": "server_url",
+          "label": "Server URL",
+          "kind": "Text",
+          "defaultValue": "",
+          "hint": "https://music.example.com or http://100.x.x.x:4533",
+          "description": "Your Navidrome / Subsonic server address (enable Local network & Tailscale for LAN or 100.x.x.x)"
+        },
+        {
+          "id": "username",
+          "label": "Username",
+          "kind": "Text",
+          "defaultValue": "",
+          "hint": "admin",
+          "description": "Navidrome username"
+        },
+        {
+          "id": "password",
+          "label": "Password",
+          "kind": "Text",
+          "defaultValue": "",
+          "hint": "password",
+          "description": "Navidrome password (hashed client-side via Subsonic MD5 token auth)"
+        }
+      ]
+    }
+  ]
+}

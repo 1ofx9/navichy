@@ -1,0 +1,15 @@
+{
+  "id": "navichy",
+  "name": "Navichy",
+  "version": "1.0.0",
+  "description": "Stream directly from your Navidrome or Subsonic server without any proxy or Docker container.",
+  "author": "1ofx9",
+  "icon": "icon.png",
+  "resources": [
+    "search",
+    "stream",
+    "lyrics",
+    "metadata"
+  ],
+  "code": "module.apk"
+}
