@@ -22,6 +22,7 @@ import com.mochyy.mochymusic.module.StreamOption
 import com.mochyy.mochymusic.module.TrackMatcher
 import com.mochyy.mochymusic.module.TrackMetadata
 import com.mochyy.mochymusic.module.TrackQuery
+import java.text.Normalizer
 import java.util.Collections
 
 open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields {
@@ -324,13 +325,13 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
         val client = buildClientOrNull() ?: return null
         val trimmedName = artistName.trim()
         if (trimmedName.isEmpty()) return null
-        val folded = TrackMatcher.foldText(trimmedName)
+        val folded = foldArtistName(trimmedName)
         if (folded.isEmpty()) return null
         artistImages[folded]?.let { return it }
 
         val candidates = runCatching { client.searchArtists(trimmedName, count = 5) }.getOrNull().orEmpty()
-        val artist = candidates.firstOrNull { TrackMatcher.foldText(it.name) == folded }
-            ?: candidates.firstOrNull { TrackMatcher.foldText(it.name).startsWith(folded) }
+        val artist = candidates.firstOrNull { foldArtistName(it.name) == folded }
+            ?: candidates.firstOrNull { foldArtistName(it.name).startsWith(folded) }
             ?: return null
 
         val imageUrl = artist.artistImageUrl.takeIf { it.isNotBlank() }
@@ -449,6 +450,12 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
         private const val UNREACHABLE_RETRY_MS = 10L * 60 * 1000
         private val PUNCTUATION_REGEX = Regex("""[^\p{L}\p{N}\s]+""")
         private val MULTI_SPACE_REGEX = Regex("""\s+""")
+        private val COMBINING_MARKS_REGEX = Regex("""\p{InCombiningDiacriticalMarks}+""")
+
+        private fun foldArtistName(name: String): String {
+            val normalized = Normalizer.normalize(name, Normalizer.Form.NFKD)
+            return COMBINING_MARKS_REGEX.replace(normalized, "").lowercase().trim()
+        }
 
         private fun <V> boundedCache(): MutableMap<String, V> = Collections.synchronizedMap(
             object : LinkedHashMap<String, V>(64, 0.75f, true) {
