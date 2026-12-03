@@ -442,7 +442,7 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
         const val OPTION_LOW = "low"
 
         private const val COVER_ART_SIZE = 800
-        protected const val LARGE_COVER_ART_SIZE = 1200
+        internal const val LARGE_COVER_ART_SIZE = 1200
         private const val MAX_CACHE_ENTRIES = 500
         private const val KEY_UNREACHABLE = "unreachable"
         private const val KEY_UNREACHABLE_AT = "unreachable_at"
