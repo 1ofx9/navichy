@@ -39,11 +39,14 @@ extensions.configure<ApplicationExtension> {
                 keyPassword = releaseSecret("KEY_PASSWORD")
             }
         }
-        getByName("debug") {
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-            storePassword = "android"
-            storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
+        val userDebugKeystore = file("${System.getProperty("user.home")}/.android/debug.keystore")
+        if (userDebugKeystore.isFile) {
+            getByName("debug") {
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+                storePassword = "android"
+                storeFile = userDebugKeystore
+            }
         }
     }
 
