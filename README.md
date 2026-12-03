@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/1ofx9/navichy?color=blue)](https://github.com/1ofx9/navichy/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Direct Navidrome / Subsonic source pack (`.mochypck`) for [Mochy Music](https://github.com/realidkroo/Mochy-Music). Connects straight from the app to your server without a proxy or Docker container.
+Direct Navidrome / Subsonic module for [Mochy Music](https://github.com/realidkroo/Mochy-Music). Connects straight from the app to your server without a proxy or Docker container.
 
 ## Features
 
@@ -15,33 +15,31 @@ Direct Navidrome / Subsonic source pack (`.mochypck`) for [Mochy Music](https://
 - Track metadata (album, release year, genre, ISRC, and cover art)
 - Works with Mochy's **Local network & Tailscale** toggle for LAN and `100.x.x.x` addresses
 
-## Requirements
-
-- Mochy Music `9.0.0+` (with `.mochypck` support)
-- Navidrome or any Subsonic-compatible server
-
 ## Setup
 
+### Mochy 9.0+ (`.mochypck`)
 1. Download `navichy.mochypck` from [Releases](https://github.com/1ofx9/navichy/releases) or paste `https://github.com/1ofx9/navichy` into Mochy.
 2. Open **Settings -> Modules -> Module packs (.mochypck)** and add `navichy.mochypck`.
 3. Enable **Navichy** (and **Local network & Tailscale** if using a LAN or `100.x.x.x` Tailscale IP).
-4. Fill in **Options**:
+4. Fill in **Options** (`Server URL`, `Username`, `Password`, `Stream`).
 
-| Option | Example / Values |
-|---|---|
-| Server URL | `https://music.example.com` or `http://100.x.x.x:4533` |
-| Username | `admin` |
-| Password | Your server password |
-| Stream | `Hi-Res / Source`, `Lossless`, `High (320 kbps)`, `Low (128 kbps)` |
+### Mochy 8.5.2 Debug Testing (`navichy-debug.mochyymodule.zip`)
+Debug builds match Mochy's `CodeModules` signature check when built with the same `~/.android/debug.keystore` as your Mochy debug APK.
+
+1. Download or build `navichy-debug.mochyymodule.zip` locally with your Mochy checkout (`-PmochyDir=../Mochy-Music`).
+2. Add it via **Settings -> Modules -> Add a module -> Add from a file**.
+3. Enable **Navichy**, turn on **Local network & Tailscale** (for LAN/Tailscale), and enter your **Options**.
 
 ## Building
 
-Requires JDK 21, Gradle 9.3.1, Android SDK (API 36), and [`mochypck`](https://github.com/realidkroo/mochypck).
+Requires JDK 21, Gradle 9.3.1, and Android SDK (API 36).
 
 ```bash
-gradle :module:test
-gradle :app:assembleRelease
+# Build debug module zip against a local Mochy-Music checkout
+gradle :module:test :app:moduleZipDebug -PmochyDir=../Mochy-Music
 
+# Build .mochypck against mochypck
+gradle :module:test :app:assembleRelease
 mochypck compile --spec pack.json --apk app/build/outputs/apk/release/app-release-unsigned.apk --out dist/navichy.mochypck
 mochypck verify dist/navichy.mochypck
 ```

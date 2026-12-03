@@ -23,14 +23,35 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Validate pack manifest
-        run: python3 -c "import json; json.load(open('pack.json'))"
+      - name: Validate manifests
+        run: |
+          python3 -c "import json; json.load(open('pack.json'))"
+          python3 -c "import json; json.load(open('app/manifest.json'))"
 
-      - name: Run unit tests
-        run: gradle :module:test --console=plain
+      - name: Ensure debug keystore
+        run: |
+          if [ ! -f ~/.android/debug.keystore ]; then
+            mkdir -p ~/.android
+            keytool -genkey -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
-      - name: Build module APK
-        run: gradle :app:assembleRelease --console=plain
+      - name: Build navichy-debug.mochyymodule.zip against Mochy source
+        run: |
+          git clone --depth 1 https://github.com/realidkroo/Mochy-Music.git /tmp/mochy
+          gradle :module:test :app:moduleZipDebug -PmochyDir=/tmp/mochy --console=plain
+          mkdir -p dist
+          cp app/build/outputs/module/navichy-debug.mochyymodule.zip dist/navichy-debug.mochyymodule.zip
+
+      - name: Run mochypck tests and build release APK
+        run: gradle :module:test :app:assembleRelease --console=plain
 
       - name: Build mochypck CLI
         run: |
@@ -53,5 +74,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: navichy-mochypck
-          path: dist/navichy.mochypck
+          name: navichy-artifacts
+          path: |
+            dist/navichy.mochypck
+            dist/navichy-debug.mochyymodule.zip
