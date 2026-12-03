@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/1ofx9/navichy?color=blue)](https://github.com/1ofx9/navichy/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Direct Navidrome / Subsonic module for [Mochy Music](https://github.com/realidkroo/Mochy-Music). Connects straight from the app to your server without a proxy or Docker container.
+Direct Navidrome / Subsonic source pack (`.mochypck`) for [Mochy Music](https://github.com/realidkroo/Mochy-Music). Connects straight from the app to your server without a proxy or Docker container.
 
 ## Features
 
@@ -23,23 +23,21 @@ Direct Navidrome / Subsonic module for [Mochy Music](https://github.com/realidkr
 3. Enable **Navichy** (and **Local network & Tailscale** if using a LAN or `100.x.x.x` Tailscale IP).
 4. Fill in **Options** (`Server URL`, `Username`, `Password`, `Stream`).
 
-### Mochy 8.5.2 Debug Testing (`navichy-debug.mochyymodule.zip`)
-Debug builds match Mochy's `CodeModules` signature check when built with the same `~/.android/debug.keystore` as your Mochy debug APK.
-
-1. Download or build `navichy-debug.mochyymodule.zip` locally with your Mochy checkout (`-PmochyDir=../Mochy-Music`).
-2. Add it via **Settings -> Modules -> Add a module -> Add from a file**.
-3. Enable **Navichy**, turn on **Local network & Tailscale** (for LAN/Tailscale), and enter your **Options**.
-
-## Building
-
-Requires JDK 21, Gradle 9.3.1, and Android SDK (API 36).
+### Mochy 8.x (`.mochyymodule.zip`)
+Mochy 8.x requires `module.apk` inside a `.mochyymodule.zip` to be signed with Mochy's own key (`signedLikeMochy`). With a local Mochy checkout (`../Mochy-Music`), maintainers can build a signed zip directly:
 
 ```bash
-# Build debug module zip against a local Mochy-Music checkout
-gradle :module:test :app:moduleZipDebug -PmochyDir=../Mochy-Music
+gradle :app:moduleZipRelease -PmochyDir=../Mochy-Music
+gradle :app:moduleZipDebug -PmochyDir=../Mochy-Music
+```
 
-# Build .mochypck against mochypck
+## Building `.mochypck`
+
+Requires JDK 21, Gradle 9.3.1, Android SDK (API 36), and [`mochypck`](https://github.com/realidkroo/mochypck).
+
+```bash
 gradle :module:test :app:assembleRelease
+
 mochypck compile --spec pack.json --apk app/build/outputs/apk/release/app-release-unsigned.apk --out dist/navichy.mochypck
 mochypck verify dist/navichy.mochypck
 ```
