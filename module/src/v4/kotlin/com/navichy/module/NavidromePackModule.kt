@@ -14,8 +14,8 @@ class NavidromePackModule : NavidromeModule(), CoverModule {
             CoverCandidate(
                 source = info.name,
                 url = url,
-                width = LARGE_COVER_ART_SIZE,
-                height = LARGE_COVER_ART_SIZE,
+                width = NavidromeModule.LARGE_COVER_ART_SIZE,
+                height = NavidromeModule.LARGE_COVER_ART_SIZE,
                 score = score,
             )
         }
