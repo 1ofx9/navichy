@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import java.net.URI
 import java.net.URLEncoder
@@ -23,8 +24,6 @@ internal class SubsonicClient(
     private val host: ModuleHost,
 ) {
     private val baseUrl: String = sanitizeBaseUrl(rawBaseUrl)
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val random = SecureRandom()
 
     fun ping(): String {
         val body = call("ping")
@@ -109,7 +108,7 @@ internal class SubsonicClient(
         if (res.code == 401) {
             throw SubsonicException("Unauthorized (HTTP 401)", isAuthError = true)
         }
-        if (res.code == 403) {
+        if (res.code == 403 && res.header("x-mochy-guard") != null) {
             throw SubsonicException("Blocked by Mochy network guard (enable Local network & Tailscale for LAN/Tailscale servers)")
         }
         if (!res.ok) {
@@ -122,7 +121,7 @@ internal class SubsonicClient(
         val status = envelope.str("status")
         if (status.isNotEmpty() && status != "ok") {
             val errObj = envelope["error"] as? JsonObject
-            val code = errObj?.int("code") ?: 0
+            val code = errObj?.intOrDouble("code") ?: 0
             val msg = errObj?.str("message").orEmpty().ifBlank { "Subsonic status: $status" }
             when (code) {
                 10, 40, 41, 50 -> throw SubsonicException(msg, isAuthError = true)
@@ -139,13 +138,16 @@ internal class SubsonicClient(
             val lines = item["line"] as? JsonArray ?: continue
             if (lines.isEmpty()) continue
             val synced = (item["synced"] as? JsonPrimitive)?.booleanOrNull == true
+            val offset = item.intOrDouble("offset") ?: 0
             if (synced) {
                 val formatted = lines.mapNotNull { lineEl ->
                     val line = lineEl as? JsonObject ?: return@mapNotNull null
-                    formatLrcLine(line.int("start") ?: 0, line.str("value"))
+                    val startMs = line.intOrDouble("start") ?: return@mapNotNull null
+                    formatLrcLine(startMs + offset, line.str("value"))
                 }
                 if (formatted.isNotEmpty()) return formatted.joinToString("\n")
-            } else if (plainFallback == null) {
+            }
+            if (plainFallback == null) {
                 val plain = lines.mapNotNull { (it as? JsonObject)?.str("value") }
                 if (plain.isNotEmpty()) plainFallback = plain.joinToString("\n")
             }
@@ -169,15 +171,15 @@ internal class SubsonicClient(
             album = o.str("album"),
             artist = o.str("artist"),
             displayArtist = o.str("displayArtist"),
-            year = o.int("year") ?: 0,
+            year = o.intOrDouble("year") ?: 0,
             genre = o.str("genre"),
-            durationSec = o.int("duration") ?: 0,
-            bitRateKbps = o.int("bitRate") ?: 0,
+            durationSec = o.intOrDouble("duration") ?: 0,
+            bitRateKbps = o.intOrDouble("bitRate") ?: 0,
             suffix = o.str("suffix"),
             contentType = o.str("contentType"),
             coverArt = o.str("coverArt"),
-            samplingRateHz = o.int("samplingRate") ?: 0,
-            bitDepth = o.int("bitDepth") ?: 0,
+            samplingRateHz = o.intOrDouble("samplingRate") ?: 0,
+            bitDepth = o.intOrDouble("bitDepth") ?: 0,
             isrc = o.str("isrc"),
         )
     }
@@ -200,18 +202,23 @@ internal class SubsonicClient(
 
     private fun JsonObject.str(key: String): String = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
-    private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
+    private fun JsonObject.intOrDouble(key: String): Int? {
+        val primitive = this[key] as? JsonPrimitive ?: return null
+        return primitive.intOrNull ?: primitive.doubleOrNull?.toInt()
+    }
 
     companion object {
         const val API_VERSION = "1.16.1"
         const val CLIENT_NAME = "Navichy"
+        private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+        private val random = SecureRandom()
         private val REQUEST_HEADERS = mapOf(
             "Accept" to "application/json",
             "User-Agent" to "Navichy/1.0 (Mochy)",
         )
 
         fun sanitizeBaseUrl(raw: String): String {
-            var trimmed = raw.trim().trimEnd('/')
+            var trimmed = raw.trim()
             if (trimmed.isEmpty()) {
                 throw SubsonicException("Server URL is not configured")
             }
@@ -224,7 +231,16 @@ internal class SubsonicClient(
             if (scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
                 throw SubsonicException("Server URL must be a valid http:// or https:// address")
             }
-            return trimmed
+            if (!uri.rawUserInfo.isNullOrEmpty()) {
+                throw SubsonicException("Server URL must not contain embedded credentials")
+            }
+            if (!uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty()) {
+                throw SubsonicException("Server URL must not contain query parameters or fragments")
+            }
+            val cleanPath = uri.rawPath.orEmpty().trimEnd('/')
+            return URI(scheme, null, uri.host, uri.port, cleanPath.ifEmpty { null }, null, null)
+                .toString()
+                .trimEnd('/')
         }
 
         fun formatLrcLine(startMs: Int, text: String): String {

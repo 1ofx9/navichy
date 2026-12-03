@@ -14,7 +14,8 @@ import org.junit.Test
 class NavidromeModuleTest {
 
     @Test
-    fun resolveLyricsAndMetadataWorkEndToEnd() = runBlocking {
+    fun resolveLyricsAndMetadataWorkWithoutRedundantGetSong() = runBlocking {
+        var getSongCalls = 0
         val host = FakeHost { req ->
             when {
                 "ping.view" in req.url -> HttpResponse(
@@ -67,25 +68,10 @@ class NavidromeModuleTest {
                     }
                     """.trimIndent().toByteArray(),
                 )
-                "getSong.view" in req.url -> HttpResponse(
-                    200,
-                    """
-                    {
-                      "subsonic-response": {
-                        "status": "ok",
-                        "song": {
-                          "id": "song-99",
-                          "title": "Eastside",
-                          "album": "Eastside",
-                          "artist": "benny blanco",
-                          "year": 2018,
-                          "genre": "Pop",
-                          "coverArt": "cov-99"
-                        }
-                      }
-                    }
-                    """.trimIndent().toByteArray(),
-                )
+                "getSong.view" in req.url -> {
+                    getSongCalls++
+                    HttpResponse(404, ByteArray(0))
+                }
                 else -> HttpResponse(404, ByteArray(0))
             }
         }
@@ -134,10 +120,62 @@ class NavidromeModuleTest {
         assertEquals("2018", metadata.releaseDate)
         assertEquals(listOf("Pop"), metadata.genres)
         assertTrue(metadata.coverUrl!!.contains("/rest/getCoverArt.view?"))
+        assertEquals(0, getSongCalls)
     }
 
     @Test
-    fun missingSettingsReturnFriendlyUnavailableAndClearOnUpdate() = runBlocking {
+    fun transientErrorsDoNotLockAccountAndDurationsDoNotCollide() = runBlocking {
+        var searchCalls = 0
+        val host = FakeHost { req ->
+            if ("search3.view" in req.url) {
+                searchCalls++
+                if (searchCalls == 1) {
+                    HttpResponse(503, ByteArray(0))
+                } else {
+                    HttpResponse(
+                        200,
+                        """
+                        {
+                          "subsonic-response": {
+                            "status": "ok",
+                            "searchResult3": {
+                              "song": [
+                                { "id": "short", "title": "Track", "artist": "Artist", "duration": 180, "suffix": "flac" },
+                                { "id": "long", "title": "Track", "artist": "Artist", "duration": 360, "suffix": "flac" }
+                              ]
+                            }
+                          }
+                        }
+                        """.trimIndent().toByteArray(),
+                    )
+                }
+            } else {
+                HttpResponse(404, ByteArray(0))
+            }
+        }
+
+        val module = NavidromeModule()
+        module.attach(host)
+        module.onFields(
+            mapOf(
+                NavidromeModule.FIELD_SERVER_URL to "https://music.example.com",
+                NavidromeModule.FIELD_USERNAME to "user",
+                NavidromeModule.FIELD_PASSWORD to "pass",
+            ),
+        )
+
+        val firstTry = module.resolve(TrackQuery("Track", listOf("Artist"), durationMs = 180_000L), emptyMap())
+        assertTrue(firstTry is ResolveResult.Unavailable)
+        assertTrue(module.accountState() is AccountState.SignedIn)
+
+        val shortRes = module.resolve(TrackQuery("Track", listOf("Artist"), durationMs = 180_000L), emptyMap())
+        val longRes = module.resolve(TrackQuery("Track", listOf("Artist"), durationMs = 360_000L), emptyMap())
+        assertEquals("short", (shortRes as ResolveResult.Found).stream.matched.id)
+        assertEquals("long", (longRes as ResolveResult.Found).stream.matched.id)
+    }
+
+    @Test
+    fun missingSettingsReturnUnavailableAndAuthErrorsClearOnUpdate() = runBlocking {
         val host = FakeHost {
             HttpResponse(200, """{"subsonic-response":{"status":"failed","error":{"code":40,"message":"Bad credentials"}}}""".toByteArray())
         }
@@ -158,7 +196,6 @@ class NavidromeModuleTest {
         assertTrue(badVerify is AccountState.Expired)
         assertTrue(module.accountState() is AccountState.Expired)
 
-        // Updating credentials resets the cached unreachable state immediately.
         module.onFields(
             mapOf(
                 NavidromeModule.FIELD_SERVER_URL to "https://music.example.com",

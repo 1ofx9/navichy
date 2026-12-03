@@ -22,7 +22,7 @@ import com.mochyy.mochymusic.module.StreamOption
 import com.mochyy.mochymusic.module.TrackMatcher
 import com.mochyy.mochymusic.module.TrackMetadata
 import com.mochyy.mochymusic.module.TrackQuery
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 
 class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields {
 
@@ -91,11 +91,15 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
     @Volatile
     private var password: String = ""
 
-    private val matches = ConcurrentHashMap<String, SubsonicSong>()
-    private val misses = ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var cachedClient: SubsonicClient? = null
+
+    private val matches = boundedCache<SubsonicSong>()
+    private val misses = boundedCache<Long>()
 
     override fun attach(host: ModuleHost) {
         this.host = host
+        cachedClient = null
     }
 
     override fun onFields(values: Map<String, String>) {
@@ -109,6 +113,7 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
         password = nextPass
 
         if (changed) {
+            cachedClient = null
             matches.clear()
             misses.clear()
             host?.storage?.set(KEY_UNREACHABLE, null)
@@ -132,8 +137,11 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
     }
 
     override suspend fun verifyAccount(): AccountState {
-        val client = buildClientOrNull()
-            ?: return AccountState.Expired("Enter Server URL and Username in Options")
+        val client = try {
+            requireClient()
+        } catch (e: SubsonicException) {
+            return AccountState.Expired(e.message ?: "Enter Server URL and Username in Options")
+        }
 
         return try {
             val apiVersion = client.ping()
@@ -151,6 +159,7 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
     }
 
     override fun signOut() {
+        cachedClient = null
         matches.clear()
         misses.clear()
         host?.storage?.set(KEY_UNREACHABLE, null)
@@ -173,23 +182,14 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
         }
 
         val key = trackCacheKey(track)
-        val missedAt = misses[key]
-        if (missedAt != null && System.currentTimeMillis() - missedAt < MISS_MEMORY_MS) {
+        if (isMissed(key)) {
             report(DiagnosticStep("Find the song", false, "Not on Navidrome"))
             return ResolveResult.NotFound("Not on Navidrome")
         }
 
         report(DiagnosticStep("Find the song", null, "Searching Navidrome…"))
-        val song = matches[key] ?: try {
-            val found = findBestMatch(client, track)
-            host?.storage?.set(KEY_UNREACHABLE, null)
-            if (found == null) {
-                misses[key] = System.currentTimeMillis()
-                report(DiagnosticStep("Find the song", false, "No matching recording of “${track.title}”"))
-                return ResolveResult.NotFound("No matching recording on Navidrome")
-            }
-            matches[key] = found
-            found
+        val song = try {
+            lookupSong(client, track, key)
         } catch (e: SubsonicException) {
             val msg = e.message ?: "Navidrome request failed"
             if (e.isAuthError) markUnreachable(msg)
@@ -197,9 +197,13 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
             return ResolveResult.Unavailable(msg)
         } catch (e: Exception) {
             val msg = e.message ?: "Navidrome didn't answer"
-            markUnreachable(msg)
             report(DiagnosticStep("Find the song", false, msg))
             return ResolveResult.Unavailable(msg)
+        }
+
+        if (song == null) {
+            report(DiagnosticStep("Find the song", false, "No matching recording of “${track.title}”"))
+            return ResolveResult.NotFound("No matching recording on Navidrome")
         }
 
         report(DiagnosticStep("Find the song", true, "${song.title} · ${song.effectiveArtist()}"))
@@ -238,7 +242,8 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
 
     override suspend fun lyrics(track: TrackQuery): String? {
         val client = buildClientOrNull() ?: return null
-        val matched = runCatching { findOrCachedMatch(client, track) }.getOrNull()
+        val key = trackCacheKey(track)
+        val matched = if (isMissed(key)) null else runCatching { lookupSong(client, track, key) }.getOrNull()
         val artist = matched?.effectiveArtist()?.ifBlank { null } ?: track.artists.firstOrNull().orEmpty()
         val title = matched?.title?.ifBlank { null } ?: track.title
         return runCatching { client.getLyrics(matched?.id, artist, title) }.getOrNull()
@@ -246,8 +251,14 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
 
     override suspend fun metadata(track: TrackQuery): TrackMetadata? {
         val client = buildClientOrNull() ?: return null
-        val matched = runCatching { findOrCachedMatch(client, track) }.getOrNull() ?: return null
-        val detailed = runCatching { client.getSong(matched.id) }.getOrNull() ?: matched
+        val key = trackCacheKey(track)
+        if (isMissed(key)) return null
+        val matched = runCatching { lookupSong(client, track, key) }.getOrNull() ?: return null
+        val detailed = if (needsDetailFetch(matched)) {
+            runCatching { client.getSong(matched.id) }.getOrNull() ?: matched
+        } else {
+            matched
+        }
 
         val meta = TrackMetadata(
             album = detailed.album.takeIf { it.isNotBlank() },
@@ -259,14 +270,24 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
         return meta.takeIf { it != TrackMetadata() }
     }
 
-    private fun findOrCachedMatch(client: SubsonicClient, track: TrackQuery): SubsonicSong? {
-        val key = trackCacheKey(track)
+    private fun needsDetailFetch(song: SubsonicSong): Boolean =
+        song.album.isBlank() || song.year <= 0 || song.genre.isBlank() || song.coverArt.isBlank()
+
+    private fun isMissed(key: String): Boolean {
+        val missedAt = misses[key] ?: return false
+        if (System.currentTimeMillis() - missedAt < MISS_MEMORY_MS) return true
+        misses.remove(key)
+        return false
+    }
+
+    private fun lookupSong(client: SubsonicClient, track: TrackQuery, key: String): SubsonicSong? {
         matches[key]?.let { return it }
-        val missedAt = misses[key]
-        if (missedAt != null && System.currentTimeMillis() - missedAt < MISS_MEMORY_MS) return null
+        if (track.title.isBlank()) return null
         val found = findBestMatch(client, track)
+        host?.storage?.set(KEY_UNREACHABLE, null)
         if (found != null) {
             matches[key] = found
+            misses.remove(key)
         } else {
             misses[key] = System.currentTimeMillis()
         }
@@ -294,10 +315,11 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
     }
 
     private fun requireClient(): SubsonicClient {
+        cachedClient?.let { return it }
         val activeHost = host ?: throw SubsonicException("Module not attached")
         if (serverUrl.isBlank()) throw SubsonicException("Server URL is not configured in Options")
         if (username.isBlank()) throw SubsonicException("Username is not configured in Options")
-        return SubsonicClient(serverUrl, username, password, activeHost)
+        return SubsonicClient(serverUrl, username, password, activeHost).also { cachedClient = it }
     }
 
     private fun buildClientOrNull(): SubsonicClient? = runCatching { requireClient() }.getOrNull()
@@ -308,11 +330,11 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
     }
 
     private fun trackCacheKey(track: TrackQuery): String =
-        "${track.title}|${track.artists.joinToString(",")}"
+        "${track.title}|${track.artists.joinToString(",")}|${track.durationMs ?: ""}|${track.isrc.orEmpty()}"
 
     companion object {
         const val ID = "navichy"
-        const val VERSION = "1.0.1"
+        const val VERSION = "1.0.2"
 
         const val FIELD_SERVER_URL = "server_url"
         const val FIELD_USERNAME = "username"
@@ -324,10 +346,18 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields
         const val OPTION_HIGH = "high"
         const val OPTION_LOW = "low"
 
+        private const val MAX_CACHE_ENTRIES = 500
         private const val KEY_UNREACHABLE = "unreachable"
         private const val KEY_UNREACHABLE_AT = "unreachable_at"
         private const val MISS_MEMORY_MS = 30L * 60 * 1000
         private const val UNREACHABLE_RETRY_MS = 10L * 60 * 1000
+
+        private fun <V> boundedCache(): MutableMap<String, V> = Collections.synchronizedMap(
+            object : LinkedHashMap<String, V>(64, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>): Boolean =
+                    size > MAX_CACHE_ENTRIES
+            },
+        )
 
         internal fun qualityToMaxBitRate(quality: String): Int = when (quality.trim().lowercase()) {
             OPTION_LOW, "128" -> 128

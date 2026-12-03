@@ -1,4 +1,3 @@
-# OS & Editor files
 .DS_Store
 Thumbs.db
 *.swp
@@ -7,7 +6,6 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Gradle & Android
 .gradle/
 build/
 **/build/
@@ -19,13 +17,6 @@ local.properties
 *.keystore
 *.jks
 
-# Build artifacts & packages
 dist/
 *.zip
-*.mochyymodule.zip
 *.mochypck
-
-# Python
-__pycache__/
-*.py[cod]
-*$py.class

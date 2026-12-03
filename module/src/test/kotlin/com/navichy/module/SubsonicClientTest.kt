@@ -5,6 +5,7 @@ import com.mochyy.mochymusic.module.HttpResponse
 import com.mochyy.mochymusic.module.ModuleHost
 import com.mochyy.mochymusic.module.ModuleStorage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -16,12 +17,16 @@ import java.security.MessageDigest
 class SubsonicClientTest {
 
     @Test
-    fun sanitizeBaseUrlNormalizesAndValidates() {
+    fun sanitizeBaseUrlNormalizesAndRejectsUnsafeParts() {
         assertEquals("https://music.example.com", SubsonicClient.sanitizeBaseUrl("https://music.example.com///"))
+        assertEquals("https://music.example.com/navidrome", SubsonicClient.sanitizeBaseUrl("HTTPS://music.example.com/navidrome/"))
         assertEquals("http://100.64.0.5:4533", SubsonicClient.sanitizeBaseUrl("  http://100.64.0.5:4533/ "))
         assertEquals("https://navidrome.ts.net", SubsonicClient.sanitizeBaseUrl("navidrome.ts.net"))
         assertThrows(SubsonicException::class.java) { SubsonicClient.sanitizeBaseUrl("   ") }
         assertThrows(SubsonicException::class.java) { SubsonicClient.sanitizeBaseUrl("ftp://music.example.com") }
+        assertThrows(SubsonicException::class.java) { SubsonicClient.sanitizeBaseUrl("https://user:pass@music.example.com") }
+        assertThrows(SubsonicException::class.java) { SubsonicClient.sanitizeBaseUrl("https://music.example.com?foo=bar") }
+        assertThrows(SubsonicException::class.java) { SubsonicClient.sanitizeBaseUrl("https://music.example.com#frag") }
     }
 
     @Test
@@ -44,7 +49,7 @@ class SubsonicClientTest {
     }
 
     @Test
-    fun searchSongsParsesArrayAndSingleObject() {
+    fun searchSongsParsesArraySingleObjectAndFloats() {
         val arrayHost = FakeHost { req ->
             assertTrue(req.url.contains("/rest/search3.view?"))
             HttpResponse(
@@ -62,7 +67,7 @@ class SubsonicClientTest {
                           "album": "Eastside",
                           "artist": "benny blanco",
                           "displayArtist": "benny blanco, Halsey & Khalid",
-                          "duration": 173,
+                          "duration": 173.8,
                           "suffix": "flac",
                           "samplingRate": 96000,
                           "bitDepth": 24,
@@ -78,6 +83,7 @@ class SubsonicClientTest {
         val songs = SubsonicClient("https://music.example.com", "u", "p", arrayHost).searchSongs("Eastside")
         assertEquals(1, songs.size)
         assertEquals("tr-1", songs[0].id)
+        assertEquals(173, songs[0].durationSec)
         assertEquals("benny blanco, Halsey & Khalid", songs[0].effectiveArtist())
         assertEquals("FLAC", songs[0].codecBadge())
         assertEquals("Hi-Res Lossless", songs[0].qualityLabel())
@@ -104,7 +110,7 @@ class SubsonicClientTest {
     }
 
     @Test
-    fun getLyricsFormatsSyncedLrcAndFallsBackToPlain() {
+    fun getLyricsAppliesOffsetSkipsMissingStartsAndFallsBackToPlain() {
         val syncedHost = FakeHost { req ->
             if ("getLyricsBySongId.view" in req.url) {
                 HttpResponse(
@@ -117,8 +123,10 @@ class SubsonicClientTest {
                           "structuredLyrics": [
                             {
                               "synced": true,
+                              "offset": 500,
                               "line": [
                                 { "start": 12340, "value": "First line" },
+                                { "value": "No timestamp" },
                                 { "start": 75050, "value": "Second line" }
                               ]
                             }
@@ -134,7 +142,7 @@ class SubsonicClientTest {
         }
         val synced = SubsonicClient("https://music.example.com", "u", "p", syncedHost)
             .getLyrics("tr-1", "Artist", "Title")
-        assertEquals("[00:12.34] First line\n[01:15.05] Second line", synced)
+        assertEquals("[00:12.84] First line\n[01:15.55] Second line", synced)
 
         val fallbackHost = FakeHost { req ->
             if ("getLyricsBySongId.view" in req.url) {
@@ -164,7 +172,7 @@ class SubsonicClientTest {
     }
 
     @Test
-    fun subsonicErrorsPropagateWithFlags() {
+    fun subsonicAndGuardErrorsAreDistinguished() {
         val authHost = FakeHost {
             HttpResponse(
                 200,
@@ -177,11 +185,18 @@ class SubsonicClientTest {
         assertTrue(err.isAuthError)
         assertNotNull(err.message)
 
-        val guardHost = FakeHost { HttpResponse(403, ByteArray(0)) }
+        val guardHost = FakeHost { HttpResponse(403, ByteArray(0), mapOf("x-mochy-guard" to "blocked")) }
         val guardErr = assertThrows(SubsonicException::class.java) {
             SubsonicClient("http://100.64.0.5:4533", "u", "p", guardHost).ping()
         }
         assertTrue(guardErr.message!!.contains("Local network & Tailscale"))
+
+        val proxyHost = FakeHost { HttpResponse(403, ByteArray(0)) }
+        val proxyErr = assertThrows(SubsonicException::class.java) {
+            SubsonicClient("https://music.example.com", "u", "p", proxyHost).ping()
+        }
+        assertFalse(proxyErr.message!!.contains("Local network & Tailscale"))
+        assertTrue(proxyErr.message!!.contains("HTTP 403"))
 
         val emptyHost = FakeHost {
             HttpResponse(200, """{"subsonic-response":{"status":"ok"}}""".toByteArray())
