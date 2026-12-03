@@ -308,13 +308,12 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
         }
         if (isMissed(key) || track.title.isBlank()) return emptyList()
         val ranked = runCatching { searchRankedMatches(client, track) }.getOrNull() ?: return emptyList()
-        ranked.firstOrNull()?.first?.let { best ->
-            matches[key] = best
-            misses.remove(key)
-        } ?: run {
+        if (ranked.isEmpty()) {
             misses[key] = System.currentTimeMillis()
             return emptyList()
         }
+        matches[key] = ranked.first().first
+        misses.remove(key)
         return ranked.distinctBy { it.first.coverArt }.mapNotNull { (song, score) ->
             val coverId = song.coverArt.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             client.coverArtUrl(coverId, LARGE_COVER_ART_SIZE) to score
