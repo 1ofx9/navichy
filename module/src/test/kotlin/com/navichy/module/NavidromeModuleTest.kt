@@ -288,15 +288,6 @@ class NavidromeModuleTest {
         val diag = module.diagnose(query, emptyMap()) {}
         assertTrue(diag is ResolveResult.Found)
 
-        val covers = module.searchCovers(query)
-        assertEquals(1, covers.size)
-        assertTrue(covers[0].url.contains("getCoverArt.view"))
-        assertTrue(covers[0].url.contains("size=1200"))
-
-        val artistImg = module.resolveArtistImage("The Midnight")
-        assertNotNull(artistImg)
-        assertTrue(artistImg!!.contains("getCoverArt.view"))
-
         val meta = module.metadata(query)
         assertNotNull(meta)
         assertEquals(listOf("Synthwave"), meta!!.genres)

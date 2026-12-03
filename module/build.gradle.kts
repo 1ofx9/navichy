@@ -5,6 +5,14 @@ plugins {
 
 kotlin {
     jvmToolchain(21)
+    if (findProject(":mochy-api") == null) {
+        sourceSets.named("main") {
+            kotlin.srcDir("src/v4/kotlin")
+        }
+        sourceSets.named("test") {
+            kotlin.srcDir("src/testV4/kotlin")
+        }
+    }
 }
 
 dependencies {

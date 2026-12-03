@@ -1,7 +1,6 @@
 package com.navichy.module
 
 import com.mochyy.mochymusic.module.AccountState
-import com.mochyy.mochymusic.module.CoverModule
 import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.LyricsModule
@@ -23,10 +22,9 @@ import com.mochyy.mochymusic.module.StreamOption
 import com.mochyy.mochymusic.module.TrackMatcher
 import com.mochyy.mochymusic.module.TrackMetadata
 import com.mochyy.mochymusic.module.TrackQuery
-import com.mochyy.mochymusic.module.catalog.CoverCandidate
 import java.util.Collections
 
-class NavidromeModule : SourceModule, LyricsModule, MetadataModule, CoverModule, ModuleFields {
+open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleFields {
 
     override val info = ModuleInfo(
         id = ID,
@@ -42,7 +40,6 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, CoverModule,
         ModuleFeature.AudioSource,
         ModuleFeature.Lyrics,
         ModuleFeature.Metadata,
-        ModuleFeature.Cover,
     )
 
     override val fields: List<ModuleField> = listOf(
@@ -300,21 +297,13 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, CoverModule,
         return meta.takeIf { it != TrackMetadata() }
     }
 
-    override suspend fun searchCovers(track: TrackQuery): List<CoverCandidate> {
+    protected fun searchCoverEntries(track: TrackQuery): List<Pair<String, Float>> {
         val client = buildClientOrNull() ?: return emptyList()
         val key = trackCacheKey(track)
         matches[key]?.let { cached ->
             val coverId = cached.coverArt.takeIf { it.isNotBlank() } ?: return emptyList()
             val score = TrackMatcher.score(track, cached.toCatalogTrack())
-            return listOf(
-                CoverCandidate(
-                    source = info.name,
-                    url = client.coverArtUrl(coverId, LARGE_COVER_ART_SIZE),
-                    width = LARGE_COVER_ART_SIZE,
-                    height = LARGE_COVER_ART_SIZE,
-                    score = score,
-                ),
-            )
+            return listOf(client.coverArtUrl(coverId, LARGE_COVER_ART_SIZE) to score)
         }
         if (isMissed(key) || track.title.isBlank()) return emptyList()
         val ranked = runCatching { searchRankedMatches(client, track) }.getOrNull() ?: return emptyList()
@@ -327,17 +316,11 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, CoverModule,
         }
         return ranked.distinctBy { it.first.coverArt }.mapNotNull { (song, score) ->
             val coverId = song.coverArt.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            CoverCandidate(
-                source = info.name,
-                url = client.coverArtUrl(coverId, LARGE_COVER_ART_SIZE),
-                width = LARGE_COVER_ART_SIZE,
-                height = LARGE_COVER_ART_SIZE,
-                score = score,
-            )
+            client.coverArtUrl(coverId, LARGE_COVER_ART_SIZE) to score
         }
     }
 
-    override suspend fun resolveArtistImage(artistName: String, artistId: String?): String? {
+    protected fun resolveArtistImageUrl(artistName: String): String? {
         val client = buildClientOrNull() ?: return null
         val trimmedName = artistName.trim()
         if (trimmedName.isEmpty()) return null
@@ -458,7 +441,7 @@ class NavidromeModule : SourceModule, LyricsModule, MetadataModule, CoverModule,
         const val OPTION_LOW = "low"
 
         private const val COVER_ART_SIZE = 800
-        private const val LARGE_COVER_ART_SIZE = 1200
+        protected const val LARGE_COVER_ART_SIZE = 1200
         private const val MAX_CACHE_ENTRIES = 500
         private const val KEY_UNREACHABLE = "unreachable"
         private const val KEY_UNREACHABLE_AT = "unreachable_at"
