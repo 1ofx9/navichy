@@ -12,7 +12,8 @@ Direct Navidrome / Subsonic source pack (`.mochypck`) for [Mochy Music](https://
 - Salted MD5 token auth (`md5(password + salt)` computed client-side)
 - Hi-Res / Lossless (`format=raw`), `320 kbps`, and `128 kbps` streams
 - Synced LRC lyrics via OpenSubsonic `getLyricsBySongId` (with `getLyrics` fallback)
-- Track metadata (album, release year, genre, ISRC, and cover art)
+- Album cover art and artist images (`CoverModule`)
+- OpenSubsonic track metadata (album, release year, genres, credits, record label, album notes, ISRC, and cover art)
 - Works with Mochy's **Local network & Tailscale** toggle for LAN and `100.x.x.x` addresses
 
 ## Setup

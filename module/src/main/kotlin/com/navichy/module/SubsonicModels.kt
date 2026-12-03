@@ -6,10 +6,13 @@ internal data class SubsonicSong(
     val id: String,
     val title: String,
     val album: String = "",
+    val albumId: String = "",
     val artist: String = "",
+    val artistId: String = "",
     val displayArtist: String = "",
     val year: Int = 0,
     val genre: String = "",
+    val genres: List<String> = emptyList(),
     val durationSec: Int = 0,
     val bitRateKbps: Int = 0,
     val suffix: String = "",
@@ -18,8 +21,17 @@ internal data class SubsonicSong(
     val samplingRateHz: Int = 0,
     val bitDepth: Int = 0,
     val isrc: String = "",
+    val writers: List<String> = emptyList(),
+    val producers: List<String> = emptyList(),
+    val recordLabel: String = "",
 ) {
     fun effectiveArtist(): String = displayArtist.ifBlank { artist }
+
+    fun effectiveGenres(): List<String> = when {
+        genres.isNotEmpty() -> genres
+        genre.isNotBlank() -> listOf(genre)
+        else -> emptyList()
+    }
 
     fun codecBadge(): String? = when (suffix.lowercase()) {
         "flac" -> "FLAC"
@@ -62,6 +74,18 @@ internal data class SubsonicSong(
         isrc = isrc.takeIf { it.isNotBlank() },
     )
 }
+
+internal data class SubsonicArtist(
+    val id: String,
+    val name: String,
+    val coverArt: String = "",
+    val artistImageUrl: String = "",
+)
+
+internal data class SubsonicAlbumInfo(
+    val notes: String = "",
+    val recordLabel: String = "",
+)
 
 internal class SubsonicException(
     message: String,

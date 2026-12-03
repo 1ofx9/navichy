@@ -205,4 +205,104 @@ class NavidromeModuleTest {
         )
         assertTrue(module.accountState() is AccountState.SignedIn)
     }
+
+    @Test
+    fun coverModuleAndDiagnoseMissBypassWork() = runBlocking {
+        var addedToServer = false
+        val host = FakeHost { req ->
+            when {
+                "search3.view" in req.url && "artistCount=5" in req.url -> HttpResponse(
+                    200,
+                    """
+                    {
+                      "subsonic-response": {
+                        "status": "ok",
+                        "searchResult3": {
+                          "artist": [
+                            { "id": "ar-1", "name": "The Midnight", "coverArt": "ar-cov-1" }
+                          ]
+                        }
+                      }
+                    }
+                    """.trimIndent().toByteArray(),
+                )
+                "search3.view" in req.url -> HttpResponse(
+                    200,
+                    if (!addedToServer) {
+                        """{"subsonic-response":{"status":"ok","searchResult3":{}}}"""
+                    } else {
+                        """
+                        {
+                          "subsonic-response": {
+                            "status": "ok",
+                            "searchResult3": {
+                              "song": [
+                                {
+                                  "id": "tr-50",
+                                  "title": "Sunset",
+                                  "artist": "The Midnight",
+                                  "album": "Endless Summer",
+                                  "albumId": "al-50",
+                                  "duration": 275,
+                                  "suffix": "flac",
+                                  "coverArt": "cov-50",
+                                  "isrc": ["US1234567890"],
+                                  "genres": [{ "name": "Synthwave" }],
+                                  "contributors": [{ "role": "composer", "artist": { "name": "Tyler Lyle" } }]
+                                }
+                              ]
+                            }
+                          }
+                        }
+                        """.trimIndent()
+                    }.toByteArray(),
+                )
+                "getAlbumInfo2.view" in req.url -> HttpResponse(
+                    200,
+                    """{"subsonic-response":{"status":"ok","albumInfo":{"notes":"1980s synthwave classic."}}}""".toByteArray(),
+                )
+                "getAlbum.view" in req.url -> HttpResponse(
+                    200,
+                    """{"subsonic-response":{"status":"ok","album":{"id":"al-50","recordLabels":[{"name":"Silk Music"}]}}}""".toByteArray(),
+                )
+                else -> HttpResponse(404, ByteArray(0))
+            }
+        }
+
+        val module = NavidromeModule()
+        module.attach(host)
+        module.onFields(
+            mapOf(
+                NavidromeModule.FIELD_SERVER_URL to "100.64.0.5:4533",
+                NavidromeModule.FIELD_USERNAME to "user",
+                NavidromeModule.FIELD_PASSWORD to "pass",
+            ),
+        )
+
+        val query = TrackQuery("Sunset", listOf("The Midnight"), durationMs = 275_000L)
+        assertTrue(module.resolve(query, emptyMap()) is ResolveResult.NotFound)
+
+        addedToServer = true
+        // Regular resolve remembers miss, while diagnose (Test button) bypasses the miss cache.
+        assertTrue(module.resolve(query, emptyMap()) is ResolveResult.NotFound)
+        val diag = module.diagnose(query, emptyMap()) {}
+        assertTrue(diag is ResolveResult.Found)
+
+        val covers = module.searchCovers(query)
+        assertEquals(1, covers.size)
+        assertTrue(covers[0].url.contains("getCoverArt.view"))
+        assertTrue(covers[0].url.contains("size=1200"))
+
+        val artistImg = module.resolveArtistImage("The Midnight")
+        assertNotNull(artistImg)
+        assertTrue(artistImg!!.contains("getCoverArt.view"))
+
+        val meta = module.metadata(query)
+        assertNotNull(meta)
+        assertEquals(listOf("Synthwave"), meta!!.genres)
+        assertEquals(listOf("Tyler Lyle"), meta.writers)
+        assertEquals("Silk Music", meta.label)
+        assertEquals("1980s synthwave classic.", meta.about)
+        assertEquals("US1234567890", meta.isrc)
+    }
 }
