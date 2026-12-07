@@ -122,8 +122,7 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
         synchronized(clientLock) {
             this.host = host
             cachedClient = null
-            // Mochy's SandboxBridge replays attach() without onFields() after an idle sandbox restart,
-            // so restore previously mirrored field values when this instance starts unconfigured.
+            // Restore saved config when Mochy's sandbox re-attaches without calling onFields().
             if (serverUrl.isBlank() && username.isBlank()) {
                 val savedUrl = host.storage.get(KEY_CFG_URL).orEmpty().trim()
                 val savedUser = host.storage.get(KEY_CFG_USER).orEmpty().trim()
@@ -541,13 +540,6 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
                     size > MAX_CACHE_ENTRIES
             },
         )
-
-        internal fun qualityToMaxBitRate(quality: String): Int = when (quality.trim().lowercase()) {
-            OPTION_LOW, "128" -> 128
-            OPTION_OPUS, "192" -> 192
-            OPTION_HIGH, "320" -> 320
-            else -> 0
-        }
 
         private fun streamSpecFor(quality: String, song: SubsonicSong): StreamSpec =
             when (quality.trim().lowercase()) {
