@@ -1,7 +1,7 @@
 {
   "id": "navichy",
   "name": "Navichy",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Stream directly from your Navidrome or Subsonic server.",
   "author": "1ofx9",
   "icon": "icon.png",

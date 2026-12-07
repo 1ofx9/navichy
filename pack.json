@@ -1,8 +1,8 @@
 {
   "id": "navichy",
   "name": "Navichy",
-  "version": "1.0.7",
-  "versionCode": 8,
+  "version": "1.0.8",
+  "versionCode": 9,
   "description": "Stream directly from your Navidrome or Subsonic server without any proxy or Docker container.",
   "author": "1ofx9",
   "sourceUrl": "https://github.com/1ofx9/navichy",
@@ -11,7 +11,7 @@
   "assetsDir": "assets",
   "providers": [
     {
-      "id": "navichy.subsonic",
+      "id": "navichy",
       "name": "Navichy",
       "displayName": "Navichy (Navidrome / Subsonic)",
       "description": "Direct Subsonic client with MD5 token or legacy hex auth, lossless FLAC/Opus/MP3 streaming, synced LRC lyrics, cover art, and track metadata.",

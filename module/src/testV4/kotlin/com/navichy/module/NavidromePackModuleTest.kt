@@ -58,6 +58,8 @@ class NavidromePackModuleTest {
         }
 
         val module = NavidromePackModule()
+        assertEquals(NavidromeModule.ID, module.info.id)
+        assertEquals(NavidromeModule.VERSION, module.info.version)
         assertTrue(ModuleFeature.Cover in module.adds)
         module.attach(host)
         module.onFields(
