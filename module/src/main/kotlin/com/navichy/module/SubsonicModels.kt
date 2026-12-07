@@ -60,9 +60,25 @@ internal data class SubsonicSong(
         val badge = codecBadge()
         val isLossless = badge in setOf("FLAC", "ALAC", "PCM", "WavPack", "APE", "DSD")
         if (isLossless) {
-            return if (bitDepth > 16 || samplingRateHz > 48_000) "Hi-Res Lossless" else "Lossless"
+            val base = if (bitDepth > 16 || samplingRateHz > 48_000) "Hi-Res Lossless" else "Lossless"
+            return formatLosslessDetail(base)
         }
         return if (bitRateKbps >= 256) "High" else "Low"
+    }
+
+    fun formatLosslessDetail(base: String): String {
+        val details = buildList {
+            if (bitDepth > 0) add("${bitDepth}-bit")
+            if (samplingRateHz > 0) {
+                val rate = if (samplingRateHz % 1000 == 0) {
+                    "${samplingRateHz / 1000} kHz"
+                } else {
+                    String.format(java.util.Locale.US, "%.1f kHz", samplingRateHz / 1000.0)
+                }
+                add(rate)
+            }
+        }
+        return if (details.isEmpty()) base else "$base · ${details.joinToString(" / ")}"
     }
 
     fun toCatalogTrack(): CatalogTrack = CatalogTrack(

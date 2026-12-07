@@ -100,10 +100,23 @@ class NavidromeModuleTest {
         val stream = (lossless as ResolveResult.Found).stream
         assertEquals(StreamFormat.Progressive, stream.format)
         assertEquals("FLAC", stream.codec)
-        assertEquals("Lossless", stream.qualityLabel)
+        assertEquals("Lossless · 16-bit / 44.1 kHz", stream.qualityLabel)
         assertEquals(44_100, stream.sampleRateHz)
         assertTrue(stream.url.startsWith("http://100.64.0.5:4533/rest/stream.view?"))
         assertTrue("format=raw" in stream.url)
+
+        val flac = module.resolve(query, mapOf(NavidromeModule.CHOICE_QUALITY to NavidromeModule.OPTION_FLAC))
+        val flacStream = (flac as ResolveResult.Found).stream
+        assertEquals("FLAC", flacStream.codec)
+        assertEquals("FLAC · 16-bit / 44.1 kHz", flacStream.qualityLabel)
+        assertTrue("format=flac" in flacStream.url)
+
+        val opus = module.resolve(query, mapOf(NavidromeModule.CHOICE_QUALITY to NavidromeModule.OPTION_OPUS))
+        val opusStream = (opus as ResolveResult.Found).stream
+        assertEquals("Opus", opusStream.codec)
+        assertEquals("Opus 192", opusStream.qualityLabel)
+        assertTrue("format=opus" in opusStream.url)
+        assertTrue("maxBitRate=192" in opusStream.url)
 
         val high = module.resolve(query, mapOf(NavidromeModule.CHOICE_QUALITY to NavidromeModule.OPTION_HIGH))
         val highStream = (high as ResolveResult.Found).stream
@@ -295,5 +308,57 @@ class NavidromeModuleTest {
         assertEquals("Silk Music", meta.label)
         assertEquals("1980s synthwave classic.", meta.about)
         assertEquals("US1234567890", meta.isrc)
+    }
+
+    @Test
+    fun legacyAuthAndSongPoolReuseWork() = runBlocking {
+        var searchCalls = 0
+        val host = FakeHost { req ->
+            when {
+                "ping.view" in req.url -> {
+                    assertTrue("p=enc%3A736563726574" in req.url)
+                    HttpResponse(200, """{"subsonic-response":{"status":"ok","version":"1.16.1"}}""".toByteArray())
+                }
+                "search3.view" in req.url -> {
+                    searchCalls++
+                    HttpResponse(
+                        200,
+                        """
+                        {
+                          "subsonic-response": {
+                            "status": "ok",
+                            "searchResult3": {
+                              "song": [
+                                { "id": "p-1", "title": "Afterglow", "artist": "Chvrches", "duration": 192, "suffix": "flac" },
+                                { "id": "p-2", "title": "Clearest Blue", "artist": "Chvrches", "duration": 233, "suffix": "flac" }
+                              ]
+                            }
+                          }
+                        }
+                        """.trimIndent().toByteArray(),
+                    )
+                }
+                else -> HttpResponse(404, ByteArray(0))
+            }
+        }
+
+        val module = NavidromeModule()
+        module.attach(host)
+        module.onFields(
+            mapOf(
+                NavidromeModule.FIELD_SERVER_URL to "https://music.example.com/app/",
+                NavidromeModule.FIELD_USERNAME to "user",
+                NavidromeModule.FIELD_PASSWORD to "secret",
+                NavidromeModule.FIELD_AUTH_MODE to NavidromeModule.AUTH_LEGACY,
+            ),
+        )
+
+        assertTrue(module.verifyAccount() is AccountState.SignedIn)
+        assertTrue(module.resolve(TrackQuery("Afterglow", listOf("Chvrches"), durationMs = 192_000L), emptyMap()) is ResolveResult.Found)
+        // Second track was already cached in songPool from the first search3 response (0 extra search calls).
+        val pooled = module.resolve(TrackQuery("Clearest Blue", listOf("Chvrches"), durationMs = 233_000L), emptyMap())
+        assertTrue(pooled is ResolveResult.Found)
+        assertEquals("p-2", (pooled as ResolveResult.Found).stream.matched.id)
+        assertEquals(1, searchCalls)
     }
 }

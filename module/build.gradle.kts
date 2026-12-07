@@ -3,9 +3,13 @@ plugins {
     kotlin("plugin.serialization")
 }
 
+val mochyDirProp = providers.gradleProperty("mochyDir").orNull
+val hasV4Api = findProject(":mochy-api") == null ||
+    mochyDirProp?.let { rootProject.file(it).resolve("modules/api/src/main/kotlin/com/mochyy/mochymusic/module/ByosInterfaces.kt").isFile } == true
+
 kotlin {
     jvmToolchain(21)
-    if (findProject(":mochy-api") == null) {
+    if (hasV4Api) {
         sourceSets.named("main") {
             kotlin.srcDir("src/v4/kotlin")
         }

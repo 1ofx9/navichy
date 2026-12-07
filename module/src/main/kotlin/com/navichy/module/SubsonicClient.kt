@@ -22,6 +22,7 @@ internal class SubsonicClient(
     private val username: String,
     private val password: String,
     private val host: ModuleHost,
+    private val useLegacyAuth: Boolean = false,
 ) {
     private val baseUrl: String = sanitizeBaseUrl(rawBaseUrl)
 
@@ -111,15 +112,17 @@ internal class SubsonicClient(
         return null
     }
 
-    fun streamUrl(songId: String, maxBitRateKbps: Int): String {
+    fun streamUrl(songId: String, maxBitRateKbps: Int, format: String? = null): String {
         val params = LinkedHashMap(authParams())
         params["id"] = songId
-        if (maxBitRateKbps > 0) {
-            params["maxBitRate"] = maxBitRateKbps.toString()
-            params["format"] = "mp3"
-            params["estimateContentLength"] = "true"
-        } else {
-            params["format"] = "raw"
+        when {
+            format == "flac" -> params["format"] = "flac"
+            maxBitRateKbps > 0 -> {
+                params["maxBitRate"] = maxBitRateKbps.toString()
+                params["format"] = format ?: "mp3"
+                params["estimateContentLength"] = "true"
+            }
+            else -> params["format"] = "raw"
         }
         return "$baseUrl/rest/stream.view?${encodeParams(params)}"
     }
@@ -132,15 +135,20 @@ internal class SubsonicClient(
     }
 
     internal fun authParams(): Map<String, String> {
-        val salt = randomSalt()
-        return linkedMapOf(
+        val base = linkedMapOf(
             "u" to username,
-            "t" to md5Hex(password + salt),
-            "s" to salt,
             "v" to API_VERSION,
             "c" to CLIENT_NAME,
             "f" to "json",
         )
+        if (useLegacyAuth) {
+            base["p"] = "enc:" + hexEncode(password.toByteArray(Charsets.UTF_8))
+        } else {
+            val salt = randomSalt()
+            base["t"] = md5Hex(password + salt)
+            base["s"] = salt
+        }
+        return base
     }
 
     private fun call(method: String, extra: Map<String, String> = emptyMap()): JsonObject {
@@ -307,10 +315,11 @@ internal class SubsonicClient(
         return bytes.joinToString("") { "%02x".format(Locale.US, it) }
     }
 
-    private fun md5Hex(input: String): String {
-        val digest = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(Locale.US, it) }
-    }
+    private fun md5Hex(input: String): String =
+        hexEncode(MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8)))
+
+    private fun hexEncode(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(Locale.US, it) }
 
     private fun encodeParams(params: Map<String, String>): String =
         params.entries.joinToString("&") { (k, v) -> "${enc(k)}=${enc(v)}" }
@@ -358,7 +367,12 @@ internal class SubsonicClient(
             if (!uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty()) {
                 throw SubsonicException("Server URL must not contain query parameters or fragments")
             }
-            val cleanPath = uri.rawPath.orEmpty().trimEnd('/')
+            var cleanPath = uri.rawPath.orEmpty().trimEnd('/')
+            for (suffix in listOf("/app", "/rest")) {
+                if (cleanPath.endsWith(suffix, ignoreCase = true)) {
+                    cleanPath = cleanPath.dropLast(suffix.length).trimEnd('/')
+                }
+            }
             return URI(scheme, null, uri.host, uri.port, cleanPath.ifEmpty { null }, null, null)
                 .toString()
                 .trimEnd('/')

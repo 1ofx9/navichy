@@ -65,6 +65,17 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
             hint = "password",
             description = "Navidrome password",
         ),
+        ModuleField(
+            id = FIELD_AUTH_MODE,
+            label = "Auth mode",
+            kind = FieldKind.Select,
+            default = AUTH_TOKEN,
+            options = listOf(
+                StreamOption(AUTH_TOKEN, "Token (MD5 + salt)", "Recommended for Navidrome and Subsonic 1.13+"),
+                StreamOption(AUTH_LEGACY, "Legacy (hex password)", "Fallback for older Subsonic proxies or LDAP setups"),
+            ),
+            description = "Subsonic authentication method",
+        ),
     )
 
     override val choices: List<ModuleChoice> = listOf(
@@ -74,7 +85,9 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
             options = listOf(
                 StreamOption(OPTION_HIRES, "Hi-Res / Source", "Original file stream (24-bit FLAC, ALAC, etc.)"),
                 StreamOption(OPTION_LOSSLESS, "Lossless", "Direct stream without transcoding"),
+                StreamOption(OPTION_FLAC, "FLAC (Server Transcode)", "Server-side lossless FLAC stream"),
                 StreamOption(OPTION_HIGH, "High (320 kbps)", "Transcoded 320 kbps MP3"),
+                StreamOption(OPTION_OPUS, "Opus (192 kbps)", "High-efficiency 192 kbps Opus stream"),
                 StreamOption(OPTION_LOW, "Low (128 kbps)", "Transcoded 128 kbps MP3"),
             ),
         ),
@@ -93,9 +106,13 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
     private var password: String = ""
 
     @Volatile
+    private var authMode: String = AUTH_TOKEN
+
+    @Volatile
     private var cachedClient: SubsonicClient? = null
 
     private val clientLock = Any()
+    private val songPool = boundedCache<SubsonicSong>()
     private val matches = boundedCache<SubsonicSong>()
     private val misses = boundedCache<Long>()
     private val artistImages = boundedCache<String>()
@@ -112,13 +129,16 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
         val nextUrl = values[FIELD_SERVER_URL].orEmpty().trim()
         val nextUser = values[FIELD_USERNAME].orEmpty().trim()
         val nextPass = values[FIELD_PASSWORD].orEmpty()
+        val nextAuth = values[FIELD_AUTH_MODE].orEmpty().trim().lowercase()
+            .takeIf { it == AUTH_TOKEN || it == AUTH_LEGACY } ?: AUTH_TOKEN
 
         val changed: Boolean
         synchronized(clientLock) {
-            changed = nextUrl != serverUrl || nextUser != username || nextPass != password
+            changed = nextUrl != serverUrl || nextUser != username || nextPass != password || nextAuth != authMode
             serverUrl = nextUrl
             username = nextUser
             password = nextPass
+            authMode = nextAuth
             if (changed) {
                 cachedClient = null
             }
@@ -229,25 +249,19 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
         report(DiagnosticStep("Find the song", true, "${song.title} · ${song.effectiveArtist()}"))
         report(DiagnosticStep("Stream", null, "Preparing stream URL…"))
 
-        val maxBitRate = qualityToMaxBitRate(picks[CHOICE_QUALITY] ?: OPTION_HIRES)
-        val streamUrl = client.streamUrl(song.id, maxBitRate)
-        val codec = if (maxBitRate > 0) "MP3" else song.codecBadge()
-        val qualityLabel = when (maxBitRate) {
-            128 -> "Low"
-            320 -> "High"
-            else -> song.qualityLabel()
-        }
+        val spec = streamSpecFor(picks[CHOICE_QUALITY] ?: OPTION_HIRES, song)
+        val streamUrl = client.streamUrl(song.id, spec.maxBitRate, spec.format)
 
-        report(DiagnosticStep("Stream", true, qualityLabel))
+        report(DiagnosticStep("Stream", true, spec.qualityLabel))
         val catalog = song.toCatalogTrack()
         return ResolveResult.Found(
             SourceStream(
                 url = streamUrl,
                 format = StreamFormat.Progressive,
                 sourceLabel = info.name,
-                qualityLabel = qualityLabel,
-                codec = codec,
-                sampleRateHz = if (maxBitRate == 0) song.samplingRateHz.takeIf { it > 0 } else null,
+                qualityLabel = spec.qualityLabel,
+                codec = spec.codec,
+                sampleRateHz = spec.sampleRateHz,
                 matched = MatchedTrack(
                     id = song.id,
                     title = song.title,
@@ -361,6 +375,15 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
     ): SubsonicSong? {
         if (!bypassMissCache) {
             matches[key]?.let { return it }
+            val pooled = synchronized(songPool) { songPool.values.toList() }
+            if (pooled.isNotEmpty()) {
+                val bestPooled = rankCandidates(track, pooled).firstOrNull()
+                if (bestPooled != null && bestPooled.second >= POOL_HIT_THRESHOLD) {
+                    matches[key] = bestPooled.first
+                    misses.remove(key)
+                    return bestPooled.first
+                }
+            }
         }
         if (track.title.isBlank()) return null
         val found = searchRankedMatches(client, track).firstOrNull()?.first
@@ -383,11 +406,18 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
             .filter { it.isNotBlank() }
             .distinct()
 
+        val candidates = LinkedHashMap<String, SubsonicSong>()
         for (query in queries) {
-            val ranked = rankCandidates(track, client.searchSongs(query, count = 20))
-            if (ranked.isNotEmpty()) return ranked
+            val found = client.searchSongs(query, count = 20)
+            for (song in found) {
+                candidates[song.id] = song
+                songPool[song.id] = song
+            }
+            val currentRanked = rankCandidates(track, candidates.values.toList())
+            val bestScore = currentRanked.firstOrNull()?.second ?: 0f
+            if (bestScore >= EARLY_STOP_THRESHOLD) return currentRanked
         }
-        return emptyList()
+        return rankCandidates(track, candidates.values.toList())
     }
 
     private fun rankCandidates(track: TrackQuery, songs: List<SubsonicSong>): List<Pair<SubsonicSong, Float>> {
@@ -405,11 +435,18 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
             val activeHost = host ?: throw SubsonicException("Module not attached")
             if (serverUrl.isBlank()) throw SubsonicException("Server URL is not configured in Options")
             if (username.isBlank()) throw SubsonicException("Username is not configured in Options")
-            return SubsonicClient(serverUrl, username, password, activeHost).also { cachedClient = it }
+            return SubsonicClient(
+                rawBaseUrl = serverUrl,
+                username = username,
+                password = password,
+                host = activeHost,
+                useLegacyAuth = authMode == AUTH_LEGACY,
+            ).also { cachedClient = it }
         }
     }
 
     private fun clearCaches() {
+        songPool.clear()
         matches.clear()
         misses.clear()
         artistImages.clear()
@@ -426,23 +463,39 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
     private fun trackCacheKey(track: TrackQuery): String =
         "${track.title}|${track.artists.joinToString(",")}|${track.durationMs ?: ""}|${track.isrc.orEmpty()}"
 
+    private data class StreamSpec(
+        val maxBitRate: Int,
+        val format: String?,
+        val codec: String?,
+        val qualityLabel: String,
+        val sampleRateHz: Int?,
+    )
+
     companion object {
         const val ID = "navichy"
-        const val VERSION = "1.0.6"
+        const val VERSION = "1.0.7"
 
         const val FIELD_SERVER_URL = "server_url"
         const val FIELD_USERNAME = "username"
         const val FIELD_PASSWORD = "password"
+        const val FIELD_AUTH_MODE = "auth_mode"
+
+        const val AUTH_TOKEN = "token"
+        const val AUTH_LEGACY = "legacy"
 
         const val CHOICE_QUALITY = "quality"
         const val OPTION_HIRES = "hires"
         const val OPTION_LOSSLESS = "lossless"
+        const val OPTION_FLAC = "flac"
         const val OPTION_HIGH = "high"
+        const val OPTION_OPUS = "opus"
         const val OPTION_LOW = "low"
 
         private const val COVER_ART_SIZE = 800
         internal const val LARGE_COVER_ART_SIZE = 1200
         private const val MAX_CACHE_ENTRIES = 500
+        private const val POOL_HIT_THRESHOLD = 0.86f
+        private const val EARLY_STOP_THRESHOLD = 0.85f
         private const val KEY_UNREACHABLE = "unreachable"
         private const val KEY_UNREACHABLE_AT = "unreachable_at"
         private const val MISS_MEMORY_MS = 30L * 60 * 1000
@@ -465,8 +518,30 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
 
         internal fun qualityToMaxBitRate(quality: String): Int = when (quality.trim().lowercase()) {
             OPTION_LOW, "128" -> 128
+            OPTION_OPUS, "192" -> 192
             OPTION_HIGH, "320" -> 320
             else -> 0
         }
+
+        private fun streamSpecFor(quality: String, song: SubsonicSong): StreamSpec =
+            when (quality.trim().lowercase()) {
+                OPTION_LOW, "128" -> StreamSpec(128, "mp3", "MP3", "Low", null)
+                OPTION_OPUS, "192" -> StreamSpec(192, "opus", "Opus", "Opus 192", null)
+                OPTION_HIGH, "320" -> StreamSpec(320, "mp3", "MP3", "High", null)
+                OPTION_FLAC -> StreamSpec(
+                    0,
+                    "flac",
+                    "FLAC",
+                    song.formatLosslessDetail("FLAC"),
+                    song.samplingRateHz.takeIf { it > 0 },
+                )
+                else -> StreamSpec(
+                    0,
+                    null,
+                    song.codecBadge(),
+                    song.qualityLabel(),
+                    song.samplingRateHz.takeIf { it > 0 },
+                )
+            }
     }
 }

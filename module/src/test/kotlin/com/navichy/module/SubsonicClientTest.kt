@@ -20,6 +20,8 @@ class SubsonicClientTest {
     fun sanitizeBaseUrlNormalizesAndRejectsUnsafeParts() {
         assertEquals("https://music.example.com", SubsonicClient.sanitizeBaseUrl("https://music.example.com///"))
         assertEquals("https://music.example.com/navidrome", SubsonicClient.sanitizeBaseUrl("HTTPS://music.example.com/navidrome/"))
+        assertEquals("https://music.example.com/navidrome", SubsonicClient.sanitizeBaseUrl("https://music.example.com/navidrome/app/"))
+        assertEquals("http://100.64.0.5:4533", SubsonicClient.sanitizeBaseUrl("http://100.64.0.5:4533/rest/"))
         assertEquals("http://100.64.0.5:4533", SubsonicClient.sanitizeBaseUrl("  http://100.64.0.5:4533/ "))
         assertEquals("http://100.64.0.5:4533", SubsonicClient.sanitizeBaseUrl("100.64.0.5:4533"))
         assertEquals("http://192.168.1.25", SubsonicClient.sanitizeBaseUrl("192.168.1.25"))
@@ -34,7 +36,7 @@ class SubsonicClientTest {
     }
 
     @Test
-    fun authParamsGenerateValidSaltedMd5Token() {
+    fun authParamsGenerateValidSaltedMd5TokenAndLegacyHex() {
         val host = FakeHost()
         val client = SubsonicClient("https://music.example.com", "alice", "s3cr3t", host)
         val params = client.authParams()
@@ -50,6 +52,12 @@ class SubsonicClientTest {
             .digest(("s3cr3t$salt").toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         assertEquals(expected, params["t"])
+
+        val legacy = SubsonicClient("https://music.example.com", "alice", "s3cr3t", host, useLegacyAuth = true)
+        val legacyParams = legacy.authParams()
+        assertEquals("enc:733363723374", legacyParams["p"])
+        assertNull(legacyParams["t"])
+        assertNull(legacyParams["s"])
     }
 
     @Test
@@ -107,7 +115,7 @@ class SubsonicClientTest {
         assertEquals(listOf("Cashmere Cat"), songs[0].producers)
         assertEquals("Friends Keep Secrets", songs[0].recordLabel)
         assertEquals("FLAC", songs[0].codecBadge())
-        assertEquals("Hi-Res Lossless", songs[0].qualityLabel())
+        assertEquals("Hi-Res Lossless · 24-bit / 96 kHz", songs[0].qualityLabel())
 
         val singleHost = FakeHost {
             HttpResponse(
@@ -215,6 +223,15 @@ class SubsonicClientTest {
         assertTrue(raw.startsWith("http://100.64.0.5:4533/rest/stream.view?"))
         assertTrue("id=42" in raw)
         assertTrue("format=raw" in raw)
+
+        val flac = client.streamUrl("42", 0, "flac")
+        assertTrue("format=flac" in flac)
+        assertFalse("maxBitRate=" in flac)
+
+        val opus = client.streamUrl("42", 192, "opus")
+        assertTrue("maxBitRate=192" in opus)
+        assertTrue("format=opus" in opus)
+        assertTrue("estimateContentLength=true" in opus)
 
         val transcoded = client.streamUrl("42", 320)
         assertTrue("maxBitRate=320" in transcoded)
