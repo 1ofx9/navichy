@@ -19,6 +19,10 @@ class SubsonicClientTest {
     @Test
     fun sanitizeBaseUrlNormalizesAndRejectsUnsafeParts() {
         assertEquals("https://music.example.com", SubsonicClient.sanitizeBaseUrl("https://music.example.com///"))
+        assertEquals("https://music.example.com", SubsonicClient.sanitizeBaseUrl("music.example.com"))
+        assertEquals("https://music.example.com", SubsonicClient.sanitizeBaseUrl("music.example.com/"))
+        assertEquals("https://music.example.com", SubsonicClient.sanitizeBaseUrl("\u200Bhttps://music.example.com/#/\uFEFF"))
+        assertEquals("https://music.example.com", SubsonicClient.sanitizeBaseUrl("https://music.example.com/app/#/login"))
         assertEquals("https://music.example.com/navidrome", SubsonicClient.sanitizeBaseUrl("HTTPS://music.example.com/navidrome/"))
         assertEquals("https://music.example.com/navidrome", SubsonicClient.sanitizeBaseUrl("https://music.example.com/navidrome/app/"))
         assertEquals("http://100.64.0.5:4533", SubsonicClient.sanitizeBaseUrl("http://100.64.0.5:4533/rest/"))

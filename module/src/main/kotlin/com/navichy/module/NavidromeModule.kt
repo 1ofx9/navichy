@@ -122,6 +122,21 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
         synchronized(clientLock) {
             this.host = host
             cachedClient = null
+            // Mochy's SandboxBridge replays attach() without onFields() after an idle sandbox restart,
+            // so restore previously mirrored field values when this instance starts unconfigured.
+            if (serverUrl.isBlank() && username.isBlank()) {
+                val savedUrl = host.storage.get(KEY_CFG_URL).orEmpty().trim()
+                val savedUser = host.storage.get(KEY_CFG_USER).orEmpty().trim()
+                val savedPass = host.storage.get(KEY_CFG_PASS).orEmpty()
+                val savedAuth = host.storage.get(KEY_CFG_AUTH).orEmpty().trim().lowercase()
+                    .takeIf { it == AUTH_TOKEN || it == AUTH_LEGACY } ?: AUTH_TOKEN
+                if (savedUrl.isNotEmpty() || savedUser.isNotEmpty() || savedPass.isNotEmpty()) {
+                    serverUrl = savedUrl
+                    username = savedUser
+                    password = savedPass
+                    authMode = savedAuth
+                }
+            }
         }
     }
 
@@ -142,6 +157,13 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
             if (changed) {
                 cachedClient = null
             }
+        }
+
+        host?.storage?.let { storage ->
+            storage.set(KEY_CFG_URL, nextUrl.ifEmpty { null })
+            storage.set(KEY_CFG_USER, nextUser.ifEmpty { null })
+            storage.set(KEY_CFG_PASS, nextPass.ifEmpty { null })
+            storage.set(KEY_CFG_AUTH, nextAuth)
         }
 
         if (changed) {
@@ -473,7 +495,7 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
 
     companion object {
         const val ID = "navichy"
-        const val VERSION = "1.0.8"
+        const val VERSION = "1.0.9"
 
         const val FIELD_SERVER_URL = "server_url"
         const val FIELD_USERNAME = "username"
@@ -498,6 +520,10 @@ open class NavidromeModule : SourceModule, LyricsModule, MetadataModule, ModuleF
         private const val EARLY_STOP_THRESHOLD = 0.85f
         private const val KEY_UNREACHABLE = "unreachable"
         private const val KEY_UNREACHABLE_AT = "unreachable_at"
+        private const val KEY_CFG_URL = "cfg_server_url"
+        private const val KEY_CFG_USER = "cfg_username"
+        private const val KEY_CFG_PASS = "cfg_password"
+        private const val KEY_CFG_AUTH = "cfg_auth_mode"
         private const val MISS_MEMORY_MS = 30L * 60 * 1000
         private const val UNREACHABLE_RETRY_MS = 10L * 60 * 1000
         private val PUNCTUATION_REGEX = Regex("""[^\p{L}\p{N}\s]+""")

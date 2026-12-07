@@ -348,9 +348,12 @@ internal class SubsonicClient(
         )
 
         fun sanitizeBaseUrl(raw: String): String {
-            var trimmed = raw.trim()
+            var trimmed = raw.trim { it.isWhitespace() || it == '\u200B' || it == '\uFEFF' || it == '\u00A0' }
             if (trimmed.isEmpty()) {
                 throw SubsonicException("Server URL is not configured")
+            }
+            if ("#/" in trimmed) {
+                trimmed = trimmed.substringBefore("#/")
             }
             if (!trimmed.contains("://")) {
                 trimmed = "${inferDefaultScheme(trimmed)}://$trimmed"
@@ -368,9 +371,10 @@ internal class SubsonicClient(
                 throw SubsonicException("Server URL must not contain query parameters or fragments")
             }
             var cleanPath = uri.rawPath.orEmpty().trimEnd('/')
-            for (suffix in listOf("/app", "/rest")) {
-                if (cleanPath.endsWith(suffix, ignoreCase = true)) {
-                    cleanPath = cleanPath.dropLast(suffix.length).trimEnd('/')
+            while (cleanPath.endsWith("/app", ignoreCase = true) || cleanPath.endsWith("/rest", ignoreCase = true)) {
+                cleanPath = when {
+                    cleanPath.endsWith("/app", ignoreCase = true) -> cleanPath.dropLast(4).trimEnd('/')
+                    else -> cleanPath.dropLast(5).trimEnd('/')
                 }
             }
             return URI(scheme, null, uri.host, uri.port, cleanPath.ifEmpty { null }, null, null)

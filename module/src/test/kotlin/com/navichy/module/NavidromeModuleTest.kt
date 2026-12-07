@@ -361,4 +361,51 @@ class NavidromeModuleTest {
         assertEquals("p-2", (pooled as ResolveResult.Found).stream.matched.id)
         assertEquals(1, searchCalls)
     }
+
+    @Test
+    fun sandboxRestartRestoresPersistedFieldsOnAttach() = runBlocking {
+        val host = FakeHost { req ->
+            when {
+                "ping.view" in req.url -> HttpResponse(200, """{"subsonic-response":{"status":"ok","version":"1.16.1"}}""".toByteArray())
+                "search3.view" in req.url -> {
+                    assertTrue(req.url.startsWith("https://music.example.com/rest/search3.view?"))
+                    HttpResponse(
+                        200,
+                        """
+                        {
+                          "subsonic-response": {
+                            "status": "ok",
+                            "searchResult3": {
+                              "song": [
+                                { "id": "sb-1", "title": "Afterglow", "artist": "Chvrches", "duration": 192, "suffix": "flac" }
+                              ]
+                            }
+                          }
+                        }
+                        """.trimIndent().toByteArray(),
+                    )
+                }
+                else -> HttpResponse(404, ByteArray(0))
+            }
+        }
+
+        val initial = NavidromeModule()
+        initial.attach(host)
+        initial.onFields(
+            mapOf(
+                NavidromeModule.FIELD_SERVER_URL to "music.example.com/",
+                NavidromeModule.FIELD_USERNAME to "alice",
+                NavidromeModule.FIELD_PASSWORD to "secret",
+                NavidromeModule.FIELD_AUTH_MODE to NavidromeModule.AUTH_TOKEN,
+            ),
+        )
+
+        // Simulate Mochy SandboxBridge restart: new instance gets attach() without onFields().
+        val restarted = NavidromeModule()
+        restarted.attach(host)
+
+        assertTrue(restarted.verifyAccount() is AccountState.SignedIn)
+        val result = restarted.resolve(TrackQuery("Afterglow", listOf("Chvrches"), durationMs = 192_000L), emptyMap())
+        assertTrue(result is ResolveResult.Found)
+    }
 }
